@@ -22,11 +22,11 @@ import HHLO.Session (HostTensor, compile, hostFromList, hostToList, run)
 
 import EigenHHLO.Core.Types (eigenSession)
 import EigenHHLO.EDSL.Decomposition (eig)
-import EigenHHLO.Runtime.Session (withEigenCPU)
+import EigenHHLO.Runtime.Session (withEigenGPU)
 
 main :: IO ()
-main = withEigenCPU $ \esess -> do
-    putStrLn "=== Example 4: Symmetric Eigenvalue Decomposition ==="
+main = withEigenGPU $ \esess -> do
+    putStrLn "=== Example 4: Symmetric Eigenvalue Decomposition (GPU) ==="
 
     let modu = moduleFromBuilder2 @'[3] @'F64 @'[3,3] @'F64 "main"
             [ FuncArg "a" (TensorType [3,3] F64) ]

@@ -58,6 +58,7 @@ test-suite eigen-hhlo-test
     other-modules:
         EigenHHLO.Test.Cholesky
         EigenHHLO.Test.Eigenvalue
+        EigenHHLO.Test.GPUNumerical
         EigenHHLO.Test.LU
         EigenHHLO.Test.QR
         EigenHHLO.Test.SVD

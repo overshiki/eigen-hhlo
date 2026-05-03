@@ -1,8 +1,0 @@
-packages: .
-          /home/le/lang/haskell/hhlo-local
-
-package hhlo
-  extra-lib-dirs: /home/le/lang/haskell/hhlo-local/deps/pjrt
-
-package eigen-hhlo
-  extra-lib-dirs: /home/le/lang/haskell/eigen-hhlo/lib

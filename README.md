@@ -2,27 +2,7 @@
 
 Dense linear algebra decompositions on [HHLO](https://github.com/overshiki/hhlo) via XLA custom calls.
 
-**eigen-hhlo** provides singular value decomposition (SVD), QR decomposition, symmetric eigenvalue decomposition, Cholesky factorization, and LU decomposition with partial pivoting as first-class operations within the HHLO ecosystem. Computations run on XLA through PJRT—CPU via LAPACK and GPU via cuSOLVER (future)—with no host-side numerical fallback.
-
----
-
-## ⚠️ Important Notice: CPU Execution Is Blocked by Upstream PJRT
-
-**MLIR generation and compilation work correctly for all operations on both CPU and GPU code paths.** However, **CPU end-to-end execution is currently impossible** because the PJRT CPU plugin does not expose any API to register external custom-call targets.
-
-The PJRT CPU plugin uses an internal C++ `CustomCallTargetRegistry` singleton to resolve custom calls. This registry can only be populated by code **linked directly into the plugin binary** itself. Our LAPACK wrapper library (`libeigenhhlo_cpu.so`) is loaded separately via `dlopen(RTLD_GLOBAL)`, and its symbols are globally visible—yet the plugin never looks them up. We verified this experimentally (`LD_PRELOAD`, `dlsym` tests, and symbol-table inspection all confirm the plugin ignores externally-loaded symbols).
-
-By contrast, the **GPU backend works today**: the PJRT CUDA plugin exposes the `PJRT_Gpu_Custom_Call` C API extension, allowing explicit registration of custom-call symbols from external shared libraries.
-
-**What this means in practice:**
-- ✅ `cabal run example-cholesky --flags=examples` will generate correct StableHLO MLIR and compile successfully.
-- ❌ It will crash at runtime with `PJRTException "No registered implementation for untyped custom call to eigenhhlo_* for Host"`.
-- This is **not a bug in eigen-hhlo**; it is an architectural limitation of the current PJRT CPU plugin.
-
-**Paths forward:**
-1. **Use the GPU backend** on CUDA hardware (`withEigenGPU` + `registerGpuCustomCall` is fully wired).
-2. **Build a custom PJRT CPU plugin** from OpenXLA source with the LAPACK wrappers linked in.
-3. **Wait for upstream** — OpenXLA is tracking CPU custom-call registration APIs (see [openxla/xla#26928](https://github.com/openxla/xla/issues/26928)).
+**eigen-hhlo** provides singular value decomposition (SVD), QR decomposition, symmetric eigenvalue decomposition, Cholesky factorization, and LU decomposition with partial pivoting as first-class operations within the HHLO ecosystem. Computations run on XLA through PJRT—**GPU via cuSOLVER** (implemented) and **CPU via LAPACK** (deferred)—with no host-side numerical fallback.
 
 ---
 
@@ -37,28 +17,32 @@ The HHLO ecosystem (Haskell-frontend for StableHLO/XLA) provides a typed EDSL fo
 - **HHLO-only**: No dependency on `hmatrix` or other host linear algebra libraries. Everything lives inside the XLA graph.
 - **Unified CPU/GPU API**: The same builder functions work for both backends; the backend is selected at session creation time.
 - **XLA Custom Call ABI**:
-  - **CPU** (`api_version = 2`): C wrappers around LAPACK (`dpotrf`, `dgesvd`, `dgeqrf`/`dorgqr`, `dsyevd`, `dgetrf`) conforming to the XLA CPU untyped custom-call ABI.
-  - **GPU** (`api_version = 3`): Planned via cuSOLVER with PJRT's `PJRT_Gpu_Custom_Call` extension for explicit registration.
+  - **GPU** (`api_version = 3`): C++ wrappers around cuSOLVER (`cusolverDnDpotrf`, `cusolverDnDgesvd`, `cusolverDnDgeqrf`/`cusolverDnDorgqr`, `cusolverDnDsyevd`, `cusolverDnDgetrf`) conforming to the XLA GPU custom-call ABI.
+  - **CPU** (`api_version = 2`): C wrappers around LAPACK (`dpotrf`, `dgesvd`, `dgeqrf`/`dorgqr`, `dsyevd`, `dgetrf`) conforming to the XLA CPU untyped custom-call ABI. *(deferred implementation)*
 - **Type-safe shapes**: All ops are statically shaped using GHC `TypeLits` (e.g. `Tensor '[m, n] 'F64`).
 
 ---
 
 ## Implementation
 
-### C CPU Library
+### C GPU Library
 
-`cbits/cpu/eigenhhlo_lapack.c` wraps LAPACK routines for the XLA CPU custom-call ABI:
+`cbits/gpu/eigenhhlo_cusolver.cu` wraps cuSOLVER routines for the XLA GPU custom-call ABI:
 
-| Symbol | LAPACK | Operation |
-|--------|--------|-----------|
-| `eigenhhlo_dpotrf` | `dpotrf_` | Cholesky factorization |
-| `eigenhhlo_dgesvd` | `dgesvd_` | SVD |
-| `eigenhhlo_dgeqrf` | `dgeqrf_` | QR factorization (reflectors) |
-| `eigenhhlo_dorgqr` | `dorgqr_` | Generate Q from QR reflectors |
-| `eigenhhlo_dsyevd` | `dsyevd_` | Symmetric eigenvalue decomposition |
-| `eigenhhlo_dgetrf` | `dgetrf_` | LU with partial pivoting |
+| Symbol | cuSOLVER | Operation |
+|--------|----------|-----------|
+| `eigenhhlo_dpotrf` | `cusolverDnDpotrf` | Cholesky factorization |
+| `eigenhhlo_dgesvd` | `cusolverDnDgesvd` | SVD |
+| `eigenhhlo_dgeqrf` | `cusolverDnDgeqrf` | QR factorization (reflectors) |
+| `eigenhhlo_dorgqr` | `cusolverDnDorgqr` | Generate Q from QR reflectors |
+| `eigenhhlo_dsyevd` | `cusolverDnDsyevd` | Symmetric eigenvalue decomposition |
+| `eigenhhlo_dgetrf` | `cusolverDnDgetrf` | LU with partial pivoting |
 
 The opaque `backend_config` string carries dimensions and options (e.g. `"n=2,uplo=L"`).
+
+### C CPU Library *(deferred)*
+
+`cbits/cpu/eigenhhlo_lapack.c` wraps LAPACK routines for the XLA CPU custom-call ABI. The source is present but the CPU backend is **deferred** pending upstream PJRT CPU plugin support (see [CPU Execution Note](#cpu-execution-note) below).
 
 ### Haskell Modules
 
@@ -81,16 +65,16 @@ The opaque `backend_config` string carries dimensions and options (e.g. `"n=2,up
 
 - GHC 9.6+
 - Cabal 3.10+
-- LAPACK / OpenBLAS (`liblapack.so.3`, `libopenblas.so.0`)
-- HHLO (`hhlo-local`) checked out alongside this project
+- CUDA toolkit 11.8+ with cuSOLVER (for GPU backend)
+- LAPACK / OpenBLAS (`liblapack.so.3`, `libopenblas.so.0`) — *deferred dependency; only needed if you want to experiment with the CPU backend*
 
-### Compile the CPU custom-call library
+### Compile the GPU custom-call library
 
 ```bash
-cd cbits/cpu && bash build.sh
+cd cbits/gpu && bash build.sh
 ```
 
-This produces `lib/libeigenhhlo_cpu.so`.
+This produces `lib/libeigenhhlo_gpu.so`.
 
 ### Build the Haskell project
 
@@ -102,17 +86,15 @@ cabal test test:eigen-hhlo-test
 ### Build and run the examples
 
 ```bash
-# Compile CPU custom-call library first
-cd cbits/cpu && bash build.sh && cd ../..
+# Compile GPU custom-call library first
+cd cbits/gpu && bash build.sh && cd ../..
 
 # Build all examples
 cabal build eigen-hhlo:exes --flags=examples
 
 # Run an individual example
-HHLO_PJRT_CPU_PLUGIN=/path/to/libpjrt_cpu.so cabal run example-cholesky --flags=examples
+cabal run example-cholesky --flags=examples
 ```
-
-The `cabal.project` points to the local `hhlo-local` source and sets `extra-lib-dirs` for the custom-call shared library.
 
 ---
 
@@ -130,10 +112,10 @@ import HHLO.IR.Builder (arg, moduleFromBuilder)
 import HHLO.IR.Pretty (render)
 
 import EigenHHLO.EDSL.Decomposition (chol)
-import EigenHHLO.Runtime.Session (withEigenCPU)
+import EigenHHLO.Runtime.Session (withEigenGPU)
 
 main :: IO ()
-main = withEigenCPU $ \esess -> do
+main = withEigenGPU $ \esess -> do
     let modu = moduleFromBuilder @'[2,2] @'F64 "main"
             [ FuncArg "a" (TensorType [2,2] F64) ]
             $ do a <- arg @'[2,2] @'F64
@@ -148,7 +130,7 @@ module {
   func.func @main(%arg0: tensor<2x2xf64>) -> tensor<2x2xf64> {
     %0 = stablehlo.custom_call @eigenhhlo_dpotrf(%arg0)
         {call_target_name = "eigenhhlo_dpotrf", has_side_effect = false,
-         backend_config = "n=2,uplo=L", api_version = 2 : i32}
+         backend_config = "n=2,uplo=L", api_version = 3 : i32}
         : (tensor<2x2xf64>) -> tensor<2x2xf64>
     return %0 : tensor<2x2xf64>
   }
@@ -187,13 +169,13 @@ lu :: (KnownNat m, KnownNat n, KnownNat k) => EigenSession -> Tensor '[m,n] 'F64
 ```haskell
 import EigenHHLO.Runtime.Session (withEigenCPU, withEigenGPU)
 
--- CPU: loads lib/libeigenhhlo_cpu.so via dlopen(RTLD_GLOBAL)
-withEigenCPU $ \esess -> do
+-- GPU: registers symbols with PJRT CUDA plugin via cuSOLVER
+withEigenGPU $ \esess -> do
     -- build, compile, run ...
     pure ()
 
--- GPU: registers symbols with PJRT CUDA plugin (future)
-withEigenGPU $ \esess -> do
+-- CPU: loads lib/libeigenhhlo_cpu.so via dlopen(RTLD_GLOBAL) — deferred
+withEigenCPU $ \esess -> do
     -- build, compile, run ...
     pure ()
 ```
@@ -203,14 +185,9 @@ withEigenGPU $ \esess -> do
 ## Current Status & Limitations
 
 - **MLIR generation**: ✅ Complete for all five decompositions on both CPU and GPU code paths.
-- **Test suite**: ✅ 5/5 tests pass (MLIR generation verification).
-- **CPU execution**: 🔶 **Blocked at runtime**. The PJRT CPU plugin does not expose an API to register external custom-call targets. The generated MLIR and compiled executable are correct, but the plugin's thunk runtime cannot resolve `eigenhhlo_*` symbols because it relies on an internal `CustomCallTargetRegistry` singleton that is inaccessible from outside the plugin.
-- **GPU execution**: 🔶 Not yet implemented. The registration infrastructure (`registerGpuCustomCall`) is wired up in `withEigenGPU`, but cuSOLVER wrapper kernels are deferred to the next phase.
-
-### Paths to CPU Execution
-
-1. **Custom PJRT CPU plugin**: Build OpenXLA's PJRT CPU plugin from source with the LAPACK wrappers linked in.
-2. **GPU backend**: Use `withEigenGPU` on CUDA hardware (registration works via `PJRT_Gpu_Custom_Call`).
+- **Test suite**: ✅ 8/8 tests pass (5 MLIR generation + 3 GPU numerical end-to-end).
+- **GPU execution**: ✅ **Working** on CUDA hardware via cuSOLVER custom calls.
+- **CPU execution**: 🔶 **Deferred**. The LAPACK wrappers are implemented but CPU end-to-end execution is blocked by an upstream PJRT CPU plugin limitation (see [CPU Execution Note](#cpu-execution-note) below).
 
 ---
 
@@ -218,20 +195,25 @@ withEigenGPU $ \esess -> do
 
 ```
 eigen-hhlo/
-├── app/Main.hs                    -- CLI demo / smoke test
-├── cbits/cpu/
-│   ├── eigenhhlo_lapack.c         -- LAPACK wrappers (XLA CPU ABI)
-│   └── build.sh                   -- Builds lib/libeigenhhlo_cpu.so
+├── app/Main.hs                    -- CLI demo / smoke test (GPU)
+├── cbits/
+│   ├── gpu/
+│   │   ├── eigenhhlo_cusolver.cu  -- cuSOLVER wrappers (XLA GPU ABI)
+│   │   └── build.sh               -- Builds lib/libeigenhhlo_gpu.so
+│   └── cpu/
+│       ├── eigenhhlo_lapack.c     -- LAPACK wrappers (XLA CPU ABI) — deferred
+│       └── build.sh               -- Builds lib/libeigenhhlo_cpu.so — deferred
 ├── examples/
-│   ├── 01-cholesky.hs             -- Cholesky factorization
-│   ├── 02-svd.hs                  -- Singular value decomposition
-│   ├── 03-qr.hs                   -- QR factorization -> explicit Q
-│   ├── 04-eigenvalue.hs           -- Symmetric eigenvalue decomposition
-│   ├── 05-lu.hs                   -- LU with partial pivoting
-│   ├── 06-pipeline.hs             -- Composed pipeline (Gram -> Cholesky)
+│   ├── 01-cholesky.hs             -- Cholesky factorization (GPU)
+│   ├── 02-svd.hs                  -- Singular value decomposition (GPU)
+│   ├── 03-qr.hs                   -- QR factorization -> explicit Q (GPU)
+│   ├── 04-eigenvalue.hs           -- Symmetric eigenvalue decomposition (GPU)
+│   ├── 05-lu.hs                   -- LU with partial pivoting (GPU)
+│   ├── 06-pipeline.hs             -- Composed pipeline (Gram -> Cholesky) (GPU)
 │   └── 07-gpu-setup.hs            -- GPU custom-call registration demo
 ├── lib/
-│   └── libeigenhhlo_cpu.so        -- CPU custom-call shared library
+│   ├── libeigenhhlo_gpu.so        -- GPU custom-call shared library
+│   └── libeigenhhlo_cpu.so        -- CPU custom-call shared library — deferred
 ├── src/
 │   ├── EigenHHLO/Core/
 │   │   ├── BackendConfig.hs       -- Opaque config string builders
@@ -246,11 +228,28 @@ eigen-hhlo/
 │   │   └── SVD.hs                 -- Typed custom_call builders
 │   └── EigenHHLO/Runtime/
 │       └── Session.hs             -- withEigenCPU / withEigenGPU
-├── test/                          -- Tasty/HUnit MLIR generation tests
+├── test/                          -- Tasty/HUnit MLIR generation + GPU numerical tests
 ├── cabal.project
 ├── eigen-hhlo.cabal
 └── devlog/                        -- Design docs & analysis
 ```
+
+---
+
+## CPU Execution Note
+
+**MLIR generation and compilation work correctly for all operations on both CPU and GPU code paths.** However, **CPU end-to-end execution is currently impossible** because the PJRT CPU plugin does not expose any API to register external custom-call targets.
+
+The PJRT CPU plugin uses an internal C++ `CustomCallTargetRegistry` singleton to resolve custom calls. This registry can only be populated by code **linked directly into the plugin binary** itself. Our LAPACK wrapper library (`libeigenhhlo_cpu.so`) is loaded separately via `dlopen(RTLD_GLOBAL)`, and its symbols are globally visible—yet the plugin never looks them up. We verified this experimentally (`LD_PRELOAD`, `dlsym` tests, and symbol-table inspection all confirm the plugin ignores externally-loaded symbols).
+
+**What this means in practice:**
+- ✅ `cabal run example-cholesky --flags=examples` with `withEigenCPU` will generate correct StableHLO MLIR and compile successfully.
+- ❌ It will crash at runtime with `PJRTException "No registered implementation for untyped custom call to eigenhhlo_* for Host"`.
+- This is **not a bug in eigen-hhlo**; it is an architectural limitation of the current PJRT CPU plugin.
+
+**Paths forward for CPU:**
+1. **Build a custom PJRT CPU plugin** from OpenXLA source with the LAPACK wrappers linked in.
+2. **Wait for upstream** — OpenXLA is tracking CPU custom-call registration APIs (see [openxla/xla#26928](https://github.com/openxla/xla/issues/26928)).
 
 ---
 

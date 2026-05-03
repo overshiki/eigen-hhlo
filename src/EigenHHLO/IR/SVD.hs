@@ -29,7 +29,7 @@ svdBuilder esess a =
     let m = fromIntegral (natVal (Proxy @m)) :: Integer
         n = fromIntegral (natVal (Proxy @n)) :: Integer
         k = fromIntegral (natVal (Proxy @k)) :: Integer
-        cfg = svdConfig m n 'A' 'A'
+        cfg = svdConfig m n 'S' 'S'
         apiVer = case eigenBackend esess of
             CPU -> 2
             GPU -> 3

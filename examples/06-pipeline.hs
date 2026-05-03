@@ -23,11 +23,11 @@ import HHLO.Session (HostTensor, compile, hostFromList, hostToList, run)
 
 import EigenHHLO.Core.Types (eigenSession)
 import EigenHHLO.EDSL.Decomposition (chol)
-import EigenHHLO.Runtime.Session (withEigenCPU)
+import EigenHHLO.Runtime.Session (withEigenGPU)
 
 main :: IO ()
-main = withEigenCPU $ \esess -> do
-    putStrLn "=== Example 6: Pipeline (Gram Matrix -> Cholesky) ==="
+main = withEigenGPU $ \esess -> do
+    putStrLn "=== Example 6: Pipeline (Gram Matrix -> Cholesky) (GPU) ==="
 
     let modu = moduleFromBuilder @'[3,3] @'F64 "main"
             [ FuncArg "a" (TensorType [4,3] F64) ]
