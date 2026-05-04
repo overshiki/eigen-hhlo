@@ -4,6 +4,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 
+-- | Typed 'stablehlo.custom_call' builder for symmetric eigenvalue decomposition.
 module EigenHHLO.IR.Eigenvalue
     ( eigBuilder
     ) where

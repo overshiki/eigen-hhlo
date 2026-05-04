@@ -4,6 +4,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 
+-- | Typed 'stablehlo.custom_call' builders for QR factorization and explicit Q generation.
 module EigenHHLO.IR.QR
     ( qrBuilder
     , qBuilder

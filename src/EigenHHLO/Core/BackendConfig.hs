@@ -1,5 +1,6 @@
 {-# LANGUAGE OverloadedStrings #-}
 
+-- | Build opaque 'backend_config' strings for XLA custom calls.
 module EigenHHLO.Core.BackendConfig
     ( svdConfig
     , qrConfig

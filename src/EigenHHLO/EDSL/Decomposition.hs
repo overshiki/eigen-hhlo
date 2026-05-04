@@ -2,6 +2,7 @@
 {-# LANGUAGE ExplicitForAll #-}
 {-# LANGUAGE TypeApplications #-}
 
+-- | User-facing EDSL API for dense linear algebra decompositions.
 module EigenHHLO.EDSL.Decomposition
     ( svd
     , qr

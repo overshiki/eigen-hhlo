@@ -37,7 +37,7 @@ tests = testGroup "SVD"
         let modu = moduleFromBuilder @'[3] @'F64 "main"
                 [ FuncArg "a" (TensorType [4,3] F64) ]
                 $ do a <- arg @'[4,3] @'F64
-                     (u, s, vt) <- svdBuilder @4 @3 @3 dummySess a
+                     (_u, s, _vt) <- svdBuilder @4 @3 @3 dummySess a
                      return s
         let mlir = render modu
         -- U should be 4x3, S should be 3, Vt should be 3x3

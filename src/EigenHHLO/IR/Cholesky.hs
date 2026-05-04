@@ -4,11 +4,11 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 
+-- | Typed 'stablehlo.custom_call' builder for Cholesky factorization.
 module EigenHHLO.IR.Cholesky
     ( cholBuilder
     ) where
 
-import Data.Int (Int32)
 import Data.Proxy (Proxy(..))
 import GHC.TypeLits (KnownNat, natVal)
 
@@ -20,6 +20,11 @@ import HHLO.IR.Builder (Builder, Tensor(..), tensorValue)
 import EigenHHLO.Core.BackendConfig (cholConfig)
 import EigenHHLO.Core.Types (BackendType(..), EigenSession(..))
 
+-- | Cholesky factorization via LAPACK @dpotrf@.
+--
+-- Factorizes a symmetric positive-definite matrix A into L · Lᵀ
+-- (lower triangular).  The @uplo@ parameter is taken from the
+-- 'BackendConfig' (currently hard-coded to @'L'@).
 cholBuilder :: forall n. KnownNat n
             => EigenSession
             -> Tensor '[n, n] 'F64

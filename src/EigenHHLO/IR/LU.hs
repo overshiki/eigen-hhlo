@@ -4,6 +4,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 
+-- | Typed 'stablehlo.custom_call' builder for LU factorization with partial pivoting.
 module EigenHHLO.IR.LU
     ( luBuilder
     ) where
@@ -19,6 +20,10 @@ import HHLO.IR.Builder (Builder, Tensor(..), tensorValue)
 import EigenHHLO.Core.BackendConfig (luConfig)
 import EigenHHLO.Core.Types (BackendType(..), EigenSession(..))
 
+-- | LU factorization with partial pivoting via LAPACK @dgetrf@.
+--
+-- Returns @(LU, pivots)@ where @LU@ contains both L and U packed
+-- together, and @pivots@ are the 0-based permutation indices.
 luBuilder :: forall m n k. (KnownNat m, KnownNat n, KnownNat k)
           => EigenSession
           -> Tensor '[m, n] 'F64

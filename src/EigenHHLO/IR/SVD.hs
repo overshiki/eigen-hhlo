@@ -4,6 +4,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 
+-- | Typed 'stablehlo.custom_call' builder for singular value decomposition.
 module EigenHHLO.IR.SVD
     ( svdBuilder
     ) where

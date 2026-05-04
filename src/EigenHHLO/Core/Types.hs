@@ -1,6 +1,7 @@
 {-# LANGUAGE DerivingStrategies #-}
 {-# LANGUAGE GeneralizedNewtypeDeriving #-}
 
+-- | Core types for eigen-hhlo: backend tagging and session metadata.
 module EigenHHLO.Core.Types
     ( BackendType(..)
     , EigenSession(..)
