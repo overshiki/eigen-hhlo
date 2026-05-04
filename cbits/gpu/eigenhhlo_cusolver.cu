@@ -284,12 +284,29 @@ void eigenhhlo_dsyevd(CUstream stream, void** buffers,
     cudaFreeAsync(devInfo, stream);
 }
 
+/* --------------------------------------------------------------------------
+ * Transpose an m×n column-major matrix to an n×m column-major matrix.
+ * -------------------------------------------------------------------------- */
+__global__ void transpose_colmajor(double* out, const double* in, int m, int n)
+{
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    if (idx < m * n) {
+        int i = idx % m;   // row in input
+        int j = idx / m;   // col in input
+        out[j + i * n] = in[i + j * m];
+    }
+}
+
 /* ==========================================================================
  * SVD: eigenhhlo_dgesvd
  *   buffers[0] = A (m×n, double, input)
  *   buffers[1] = U (m×m or m×min, double, output)
  *   buffers[2] = S (min(m,n), double, output)
  *   buffers[3] = Vt (n×n or min×n, double, output)
+ *
+ * Workaround: cusolverDnDgesvd returns CUSOLVER_STATUS_INVALID_VALUE
+ * when m < n on some driver/GPU combinations.  We transpose A, call
+ * dgesvd on A^T (where n >= m), and swap the U / Vt output buffers.
  * ========================================================================== */
 extern "C" __attribute__((visibility("default")))
 void eigenhhlo_dgesvd(CUstream stream, void** buffers,
@@ -313,20 +330,52 @@ void eigenhhlo_dgesvd(CUstream stream, void** buffers,
 
     cusolverDnHandle_t handle = getHandle(stream);
 
-    int lwork;
-    checkCusolver(cusolverDnDgesvd_bufferSize(handle, m, n, &lwork),
-                  "cusolverDnDgesvd_bufferSize");
+    if (m < n) {
+        /* Transpose A to A^T (n×m) so that n >= m */
+        double* temp;
+        cudaMallocAsync(&temp, m * n * sizeof(double), stream);
+        int threads = 256;
+        int blocks = (m * n + threads - 1) / threads;
+        transpose_colmajor<<<blocks, threads, 0, stream>>>(temp, awork, m, n);
 
-    double* work;
-    cudaMallocAsync(&work, lwork * sizeof(double), stream);
-    int* devInfo;
-    cudaMallocAsync(&devInfo, sizeof(int), stream);
+        int lwork;
+        checkCusolver(cusolverDnDgesvd_bufferSize(handle, n, m, &lwork),
+                      "cusolverDnDgesvd_bufferSize");
+        double* work;
+        cudaMallocAsync(&work, lwork * sizeof(double), stream);
+        int* devInfo;
+        cudaMallocAsync(&devInfo, sizeof(int), stream);
 
-    checkCusolver(cusolverDnDgesvd(handle, jobu, jobvt, m, n, awork, m, outS, outU, m, outVt, n,
-                                   work, lwork, NULL, devInfo),
-                  "cusolverDnDgesvd");
+        /* Swap U and VT outputs: dgesvd on A^T writes U' to what we call VT
+         * and VT' to what we call U.  ldu=n (rows of U'), ldvt=m (rows of VT'). */
+        checkCusolver(cusolverDnDgesvd(handle, jobvt, jobu, n, m, temp, n,
+                                       outS, outVt, n, outU, m,
+                                       work, lwork, NULL, devInfo),
+                      "cusolverDnDgesvd");
 
-    cudaFreeAsync(work, stream);
-    cudaFreeAsync(devInfo, stream);
+        cudaFreeAsync(work, stream);
+        cudaFreeAsync(devInfo, stream);
+        cudaFreeAsync(temp, stream);
+    } else {
+        int k = (m < n) ? m : n;
+        int ldvt = (jobvt == 'S' || jobvt == 's') ? k : n;
+
+        int lwork;
+        checkCusolver(cusolverDnDgesvd_bufferSize(handle, m, n, &lwork),
+                      "cusolverDnDgesvd_bufferSize");
+        double* work;
+        cudaMallocAsync(&work, lwork * sizeof(double), stream);
+        int* devInfo;
+        cudaMallocAsync(&devInfo, sizeof(int), stream);
+
+        checkCusolver(cusolverDnDgesvd(handle, jobu, jobvt, m, n, awork, m,
+                                       outS, outU, m, outVt, ldvt,
+                                       work, lwork, NULL, devInfo),
+                      "cusolverDnDgesvd");
+
+        cudaFreeAsync(work, stream);
+        cudaFreeAsync(devInfo, stream);
+    }
+
     cudaFreeAsync(awork, stream);
 }

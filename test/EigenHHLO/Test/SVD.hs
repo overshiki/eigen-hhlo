@@ -32,4 +32,16 @@ tests = testGroup "SVD"
                      return u
         let mlir = render modu
         assertBool "contains dgesvd" ("eigenhhlo_dgesvd" `T.isInfixOf` mlir)
+
+    , testCase "MLIR output shapes are correct for thin SVD" $ do
+        let modu = moduleFromBuilder @'[3] @'F64 "main"
+                [ FuncArg "a" (TensorType [4,3] F64) ]
+                $ do a <- arg @'[4,3] @'F64
+                     (u, s, vt) <- svdBuilder @4 @3 @3 dummySess a
+                     return s
+        let mlir = render modu
+        -- U should be 4x3, S should be 3, Vt should be 3x3
+        assertBool "U shape 4x3"   ("tensor<4x3xf64>" `T.isInfixOf` mlir)
+        assertBool "S shape 3"     ("tensor<3xf64>"   `T.isInfixOf` mlir)
+        assertBool "Vt shape 3x3"  ("tensor<3x3xf64>" `T.isInfixOf` mlir)
     ]
